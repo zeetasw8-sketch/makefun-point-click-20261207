@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Clockmaker's Rain</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #10131f; }
+  canvas { display: block; width: 100vw; height: 100vh; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720" aria-label="The Clockmaker's Rain point and click game"></canvas>
+<script>
+'use strict';
+
+// The Clockmaker's Rain is an original point-and-click mystery. A storm has
+// stopped every clock in the tower at 11:47. Explore the painted workshop,
+// combine the objects in the inventory strip, and restart the great clock.
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+const params = new URLSearchParams(location.search);
+const shot = params.get('shot') || '';
+
+const state = {
+  mode: shot ? 'play' : 'title',
+  dialogue: 'Mira: “Every clock stopped at 11:47. Something in this room is still ticking.”',
+  hint: 'Click the brass key and oil can to begin.',
+  inventory: [],
+  selected: null,
+  flags: {
+    key: false,
+    oil: false,
+    cabinet: false,
+    gear: false,
+    oiled: false,
+    gearPlaced: false,
+    wound: false,
+    won: false
+  },
+  miraX: 430,
+  targetX: 430,
+  facing: 1,
+  time: 0,
+  hover: null
+};
+
+const hotspots = [
+  { id: 'key', label: 'Brass key', x: 205, y: 500, w: 92, h: 54 },
+  { id: 'oil', label: 'Oil can', x: 330, y: 500, w: 92, h: 54 },
+  { id: 'cabinet', label: 'Locked cabinet', x: 735, y: 285, w: 150, h: 245 },
+  { id: 'clock', label: 'Great clock', x: 945, y: 150, w: 210, h: 380 },
+  { id: 'window', label: 'Rain window', x: 90, y: 105, w: 250, h: 245 },
+  { id: 'desk', label: 'Work desk', x: 470, y: 455, w: 230, h: 105 },
+  { id: 'cat', label: 'Tower cat', x: 620, y: 535, w: 90, h: 55 }
+];
+
+function say(text, hint) {
+  state.dialogue = text;
+  if (hint) state.hint = hint;
+}
+function addItem(item) {
+  if (!state.inventory.includes(item)) state.inventory.push(item);
+}
+function removeItem(item) {
+  state.inventory = state.inventory.filter(x => x !== item);
+  if (state.selected === item) state.selected = null;
+}
+function walkTo(x) {
+  state.targetX = Math.max(120, Math.min(900, x));
+  state.facing = state.targetX >= state.miraX ? 1 : -1;
+}
+function interact(id) {
+  const f = state.flags;
+  if (id === 'key') {
+    walkTo(260);
+    if (!f.key) {
+      f.key = true;
+      addItem('Brass key');
+      say('Mira: “A brass key, warm as if someone just held it.”', 'Use the brass key on the locked cabinet.');
+    } else say('Mira: “The key hook is empty now.”');
+  }
+  if (id === 'oil') {
+    walkTo(375);
+    if (!f.oil) {
+      f.oil = true;
+      addItem('Oil can');
+      say('Mira: “Clock oil. One careful drop can free a century.”', 'The great clock may need oil after its gear is replaced.');
+    } else say('Mira: “Only a dark ring remains where the oil can stood.”');
+  }
+  if (id === 'cabinet') {
+    walkTo(720);
+    if (!f.cabinet) {
+      if (state.selected === 'Brass key' || f.key) {
+        f.cabinet = true;
+        removeItem('Brass key');
+        say('Mira: “The cabinet opens. Inside is the missing silver gear.”', 'Click the cabinet again to take the silver gear.');
+      } else {
+        say('Mira: “Locked. The keyhole is shaped like a tiny moon.”', 'Find the brass key first.');
+      }
+    } else if (!f.gear) {
+      f.gear = true;
+      addItem('Silver gear');
+      say('Mira: “The silver gear is lighter than it looks.”', 'Put the silver gear into the great clock.');
+    } else {
+      say('Mira: “Dust, labels, and one very smug spider.”');
+    }
+  }
+  if (id === 'clock') {
+    walkTo(900);
+    if (!f.gearPlaced) {
+      if (f.gear) {
+        f.gearPlaced = true;
+        removeItem('Silver gear');
+        say('Mira: “The gear seats with a soft, certain click.”', 'Oil the mechanism, then wind the clock.');
+      } else {
+        say('Mira: “A silver gear is missing from the heart of the clock.”', 'Search the locked cabinet.');
+      }
+    } else if (!f.oiled) {
+      if (f.oil) {
+        f.oiled = true;
+        removeItem('Oil can');
+        say('Mira: “One drop. The frozen teeth remember how to move.”', 'Click the clock once more to wind it.');
+      } else {
+        say('Mira: “The gear is placed, but the mechanism is dry.”', 'Find the oil can.');
+      }
+    } else if (!f.wound) {
+      f.wound = true;
+      f.won = true;
+      state.mode = 'end';
+      say('Mira: “There. The tower is breathing again.”', 'You restarted the great clock.');
+    }
+  }
+  if (id === 'window') {
+    walkTo(250);
+    say('Mira: “Rain is falling upward past the glass. The storm is counting backward.”', 'The stopped clocks are the key.');
+  }
+  if (id === 'desk') {
+    walkTo(560);
+    say('Mira: “A note says: ‘When time stops, oil the heart before you wind it.’”', 'Gear first, oil second, winding last.');
+  }
+  if (id === 'cat') {
+    walkTo(625);
+    say('Mira: “You knew where the key was all along, didn’t you?”', 'The cat offers no comment.');
+  }
+}
+function inventoryRect(i) {
+  return { x: 250 + i * 150, y: 628, w: 132, h: 62 };
+}
+canvas.addEventListener('pointermove', e => {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width;
+  const y = (e.clientY - r.top) * H / r.height;
+  state.hover = hotspots.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h) || null;
+});
+canvas.addEventListener('pointerdown', e => {
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) * W / r.width;
+  const y = (e.clientY - r.top) * H / r.height;
+  if (state.mode !== 'play') {
+    state.mode = 'play';
+    return;
+  }
+  for (let i = 0; i < state.inventory.length; i++) {
+    const b = inventoryRect(i);
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+      state.selected = state.inventory[i];
+      say(`Mira: “${state.selected}. Now, where does it belong?”`);
+      return;
+    }
+  }
+  const hit = hotspots.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
+  if (hit) interact(hit.id);
+  else walkTo(x);
+});
+addEventListener('keydown', e => {
+  if (e.key === 'Enter' && state.mode !== 'play') state.mode = 'play';
+  if (e.key.toLowerCase() === 'h') say(state.dialogue, state.hint);
+});
+
+function rounded(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+}
+function drawRoom() {
+  const wall = ctx.createLinearGradient(0, 0, 0, H);
+  wall.addColorStop(0, '#26324f');
+  wall.addColorStop(.62, '#4b3550');
+  wall.addColorStop(1, '#2b1d2e');
+  ctx.fillStyle = wall;
+  ctx.fillRect(0, 0, W, H);
+
+  // Painted wall panels and floorboards.
+  ctx.strokeStyle = 'rgba(255,255,255,.07)';
+  for (let x = 60; x < W; x += 120) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x - 35, 610); ctx.stroke();
+  }
+  ctx.fillStyle = '#5b3a2e';
+  ctx.fillRect(0, 565, W, 155);
+  ctx.strokeStyle = 'rgba(0,0,0,.28)';
+  for (let y = 590; y < H; y += 28) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  for (let x = -100; x < W; x += 150) {
+    ctx.beginPath(); ctx.moveTo(x, H); ctx.lineTo(x + 180, 565); ctx.stroke();
+  }
+
+  // Rain window with a moonlit city.
+  rounded(90, 105, 250, 245, 18, '#172554', '#93c5fd');
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath(); ctx.arc(275, 155, 28, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  for (let i = 0; i < 7; i++) ctx.fillRect(105 + i * 32, 285 - (i % 3) * 28, 24, 65 + (i % 3) * 28);
+  ctx.strokeStyle = 'rgba(191,219,254,.75)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i < 34; i++) {
+    const x = 105 + ((i * 47 + state.time * 55) % 220);
+    const y = 120 + ((i * 71 + state.time * 95) % 215);
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 7, y + 22); ctx.stroke();
+  }
+  ctx.strokeStyle = '#7c4a2d'; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.moveTo(215, 105); ctx.lineTo(215, 350); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(90, 228); ctx.lineTo(340, 228); ctx.stroke();
+
+  // Desk, papers, lamp and tools.
+  ctx.fillStyle = '#6b442f'; ctx.fillRect(470, 500, 230, 24);
+  ctx.fillRect(490, 524, 18, 72); ctx.fillRect(660, 524, 18, 72);
+  ctx.fillStyle = '#f5e6c8'; ctx.fillRect(515, 470, 92, 34);
+  ctx.strokeStyle = '#8a6d3b'; ctx.strokeRect(515, 470, 92, 34);
+  ctx.fillStyle = '#334155'; ctx.font = '11px Georgia, serif';
+  ctx.fillText('oil the heart', 528, 490);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath(); ctx.arc(650, 452, 24, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#92400e'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(650, 476); ctx.lineTo(650, 505); ctx.stroke();
+
+  // Cabinet and the silver gear.
+  rounded(735, 285, 150, 245, 10, '#4a2c2a', '#c08457');
+  ctx.fillStyle = state.flags.cabinet ? '#1f2937' : '#5d3730';
+  ctx.fillRect(752, 305, 116, 205);
+  if (state.flags.cabinet && !state.flags.gear) {
+    ctx.fillStyle = '#e5e7eb';
+    ctx.beginPath(); ctx.arc(810, 405, 34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#374151';
+    ctx.beginPath(); ctx.arc(810, 405, 13, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath(); ctx.arc(858, 410, 7, 0, Math.PI * 2); ctx.fill();
+
+  // Great clock.
+  rounded(945, 150, 210, 380, 22, '#3f2a20', '#d6a15c');
+  ctx.fillStyle = '#fef3c7';
+  ctx.beginPath(); ctx.arc(1050, 255, 82, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#92400e'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.arc(1050, 255, 82, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = '#451a03'; ctx.font = '700 20px Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillText('XII', 1050, 195); ctx.fillText('VI', 1050, 330);
+  ctx.fillText('IX', 985, 262); ctx.fillText('III', 1115, 262);
+  const minute = state.flags.won ? -Math.PI / 2 + Math.sin(state.time * 2) * .12 : -Math.PI / 2 + 13 / 60 * Math.PI * 2;
+  ctx.strokeStyle = '#111827'; ctx.lineWidth = 7;
+  ctx.beginPath(); ctx.moveTo(1050, 255); ctx.lineTo(1050 + Math.cos(minute) * 62, 255 + Math.sin(minute) * 62); ctx.stroke();
+  ctx.lineWidth = 10;
+  ctx.beginPath(); ctx.moveTo(1050, 255); ctx.lineTo(1018, 218); ctx.stroke();
+  ctx.fillStyle = state.flags.gearPlaced ? '#e5e7eb' : '#78350f';
+  ctx.beginPath(); ctx.arc(1050, 430, 38, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#374151';
+  ctx.beginPath(); ctx.arc(1050, 430, 15, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#d6a15c'; ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(1050, 468); ctx.lineTo(1050 + Math.sin(state.time * (state.flags.won ? 3 : .4)) * 28, 520); ctx.stroke();
+  ctx.textAlign = 'left';
+
+  // Key and oil can on a side table.
+  ctx.fillStyle = '#5b3a2e'; ctx.fillRect(180, 548, 260, 18);
+  if (!state.flags.key) {
+    ctx.strokeStyle = '#facc15'; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.arc(232, 522, 17, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(248, 522); ctx.lineTo(292, 522); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(278, 522); ctx.lineTo(278, 540); ctx.stroke();
+  }
+  if (!state.flags.oil) {
+    ctx.fillStyle = '#38bdf8'; rounded(355, 500, 48, 48, 8, '#38bdf8', '#e0f2fe');
+    ctx.fillStyle = '#0c4a6e'; ctx.fillRect(370, 482, 18, 20);
+  }
+
+  // Cat.
+  ctx.fillStyle = '#111827';
+  ctx.beginPath(); ctx.ellipse(660, 565, 42, 22, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(625, 548, 20, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(612, 535); ctx.lineTo(606, 515); ctx.lineTo(624, 528); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(632, 530); ctx.lineTo(640, 512); ctx.lineTo(646, 535); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath(); ctx.arc(618, 548, 3, 0, Math.PI * 2); ctx.arc(634, 548, 3, 0, Math.PI * 2); ctx.fill();
+}
+function drawMira() {
+  const x = state.miraX;
+  const bob = Math.abs(state.targetX - x) > 4 ? Math.sin(state.time * 10) * 3 : Math.sin(state.time * 2) * 1.5;
+  ctx.save();
+  ctx.translate(x, 565 + bob);
+  ctx.scale(state.facing, 1);
+  ctx.fillStyle = 'rgba(0,0,0,.3)';
+  ctx.beginPath(); ctx.ellipse(0, 58 - bob, 48, 10, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#7c3aed';
+  ctx.beginPath(); ctx.moveTo(-28, 55); ctx.lineTo(-16, -55); ctx.lineTo(24, -55); ctx.lineTo(38, 55); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f2c9a0';
+  ctx.beginPath(); ctx.arc(4, -82, 27, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#2f1b12';
+  ctx.beginPath(); ctx.arc(-2, -96, 29, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.fillRect(-31, -96, 18, 58);
+  ctx.fillStyle = '#111827';
+  ctx.beginPath(); ctx.arc(14, -82, 3, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#9a3412'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(14, -70, 8, .15, Math.PI * .75); ctx.stroke();
+  ctx.strokeStyle = '#f2c9a0'; ctx.lineWidth = 11; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(18, -38); ctx.lineTo(48, 8); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-14, -38); ctx.lineTo(-38, 5); ctx.stroke();
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath(); ctx.arc(4, -48, 8, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+function drawHotspots() {
+  for (const h of hotspots) {
+    const active = state.hover === h;
+    ctx.strokeStyle = active ? 'rgba(253,230,138,.95)' : 'rgba(255,255,255,.18)';
+    ctx.lineWidth = active ? 3 : 1;
+    ctx.setLineDash(active ? [] : [5, 7]);
+    ctx.strokeRect(h.x, h.y, h.w, h.h);
+    ctx.setLineDash([]);
+    if (active) {
+      ctx.fillStyle = 'rgba(15,23,42,.9)';
+      const w = ctx.measureText(h.label).width + 90;
+      rounded(h.x, h.y - 34, Math.max(120, w), 26, 8, 'rgba(15,23,42,.92)', '#fde68a');
+      ctx.fillStyle = '#fef3c7'; ctx.font = '600 14px system-ui, sans-serif';
+      ctx.fillText(h.label, h.x + 10, h.y - 16);
+    }
+  }
+}
+function drawUi() {
+  rounded(28, 24, 760, 62, 14, 'rgba(15,23,42,.86)', 'rgba(147,197,253,.55)');
+  ctx.fillStyle = '#f8fafc'; ctx.font = '17px Georgia, serif';
+  const words = state.dialogue.split(' ');
+  let line = '', y = 50;
+  for (const word of words) {
+    if ((line + ' ' + word).length > 78) { ctx.fillText(line, 48, y); y += 22; line = word; }
+    else line = line ? line + ' ' + word : word;
+  }
+  ctx.fillText(line, 48, y);
+
+  rounded(28, 612, 1224, 92, 16, 'rgba(15,23,42,.9)', 'rgba(253,230,138,.5)');
+  ctx.fillStyle = '#fde68a'; ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText('INVENTORY', 48, 642);
+  ctx.fillStyle = '#cbd5e1'; ctx.font = '13px system-ui, sans-serif';
+  const hintWords = state.hint.split(' ');
+  let hintLine = '', hintY = 664;
+  for (const word of hintWords) {
+    if ((hintLine + ' ' + word).length > 27) {
+      ctx.fillText(hintLine, 48, hintY);
+      hintY += 17;
+      hintLine = word;
+    } else {
+      hintLine = hintLine ? hintLine + ' ' + word : word;
+    }
+  }
+  ctx.fillText(hintLine, 48, hintY);
+  if (!state.inventory.length) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('Empty — click usable objects in the room.', 250, 665);
+  }
+  state.inventory.forEach((item, i) => {
+    const b = inventoryRect(i);
+    rounded(b.x, b.y, b.w, b.h, 12, state.selected === item ? '#713f12' : '#1e293b', state.selected === item ? '#facc15' : '#64748b');
+    ctx.fillStyle = '#fef3c7'; ctx.font = '700 15px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(item, b.x + b.w / 2, b.y + 38);
+    ctx.textAlign = 'left';
+  });
+  ctx.fillStyle = '#94a3b8'; ctx.font = '12px system-ui, sans-serif';
+  ctx.fillText('Mouse: explore and use · H: hint', 1010, 668);
+}
+function draw() {
+  drawRoom();
+  drawMira();
+  drawHotspots();
+  drawUi();
+  if (state.mode === 'title' || state.mode === 'end') {
+    ctx.fillStyle = 'rgba(10,10,25,.68)';
+    ctx.fillRect(0, 0, W, 612);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fde68a'; ctx.font = '800 62px Georgia, serif';
+    ctx.fillText(state.mode === 'end' ? 'TIME MOVES AGAIN' : "THE CLOCKMAKER'S RAIN", 640, 250);
+    ctx.fillStyle = '#e0f2fe'; ctx.font = '22px Georgia, serif';
+    ctx.fillText(state.mode === 'end' ? 'Mira restarted the great clock and the rain remembered how to fall.' : 'A point-and-click mystery in a tower where every clock stopped at 11:47.', 640, 305);
+    ctx.font = '17px system-ui, sans-serif'; ctx.fillStyle = '#cbd5e1';
+    ctx.fillText(state.mode === 'end' ? 'Click to explore the workshop again.' : 'Click to begin. Find the key, open the cabinet, restore the gear.', 640, 355);
+    ctx.textAlign = 'left';
+  }
+}
+function frame(now) {
+  state.time = now / 1000;
+  const dx = state.targetX - state.miraX;
+  if (Math.abs(dx) > 3) state.miraX += Math.sign(dx) * Math.min(Math.abs(dx), 3.2);
+  draw();
+  requestAnimationFrame(frame);
+}
+if (shot === 'play') {
+  state.flags.key = true;
+  state.flags.oil = true;
+  state.inventory = ['Brass key', 'Oil can'];
+  state.selected = 'Brass key';
+  state.miraX = 560;
+  state.targetX = 560;
+  say('Mira: “Key and oil. Now the cabinet, then the heart of the clock.”', 'Use the brass key on the locked cabinet.');
+}
+if (shot === 'end') {
+  state.mode = 'end';
+  state.flags.won = true;
+  state.flags.gearPlaced = true;
+  state.flags.oiled = true;
+  state.inventory = [];
+  say('Mira: “There. The tower is breathing again.”', 'You restarted the great clock.');
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
